@@ -1,0 +1,81 @@
+name: 📚 Dataset
+
+on:
+  workflow_call:
+    inputs:
+      to:
+        description: Where it goes, huggingface, zenodo or both
+        type: string
+        default: both
+      hf-repo:
+        description: The Hugging Face dataset, like NotAFlightRisk/enshittification-index
+        type: string
+      zenodo-id:
+        description: The Zenodo record id that the script's draft mode printed
+        type: string
+      tag:
+        description: The version it goes up as, defaults to the latest release
+        type: string
+      export:
+        description: What writes the dataset/ folder
+        type: string
+        default: npm run dataset
+    secrets:
+      HF_TOKEN:
+        required: false
+      ZENODO_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: 📚 Publish
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dataset-${{ github.repository }}-${{ inputs.to }}
+      cancel-in-progress: false
+    env:
+      GH_REPO: ${{ github.repository }}
+      HF_REPO: ${{ inputs.hf-repo }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .publisher
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: npm ci
+      - name: Export the data
+        env:
+          EXPORT: ${{ inputs.export }}
+        run: bash -c "$EXPORT"
+      - name: Send it to Hugging Face
+        if: inputs.to == 'huggingface' || inputs.to == 'both'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: >-
+          uv run --script .publisher/scripts/dataset.py huggingface
+          --hf-repo "$HF_REPO" --tag "$TAG"
+      - name: Send it to Zenodo
+        if: inputs.to == 'zenodo' || inputs.to == 'both'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          ZENODO_ID: ${{ inputs.zenodo-id }}
+        run: >-
+          uv run --script .publisher/scripts/dataset.py zenodo
+          --zenodo-id "$ZENODO_ID" --hf-repo "$HF_REPO" --tag "$TAG"
